@@ -1,0 +1,17 @@
+-r requirements_audiocraft.txt
+
+datasets
+hydra-core
+omegaconf
+notebook
+ipykernel
+nbconvert
+yt-dlp[default]
+tqdm
+pydantic
+python-dotenv
+openai
+requests
+tensorboard
+wandb
+pandas

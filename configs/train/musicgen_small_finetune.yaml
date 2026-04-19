@@ -1,0 +1,26 @@
+solver: musicgen/musicgen_base_32khz
+conditioner: text2music_structured
+dset: audio/musiccaps_structured
+
+continue_from: //pretrained/facebook/musicgen-small
+model_scale: small
+
+autocast: true
+
+batch_size: 10
+lr: 2e-5
+epochs: 2
+warmup_updates: 100
+
+wandb_name: musicgen-small-finetune
+log_tensorboard: true
+log_wandb: true
+wandb_with_media: true
+tensorboard_name: hw4-finetune
+tensorboard_sub_dir: tensorboard
+
+overrides:
+  - optim.optimizer=adamw
+  - optim.max_norm=3
+  - optim.updates_per_epoch=1000
+  - dataset.segment_duration=10

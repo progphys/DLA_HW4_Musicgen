@@ -1,0 +1,175 @@
+--- a/config/config.yaml
++++ b/config/config.yaml
+@@ -3,6 +3,8 @@
+ defaults:
+   - _self_
+   - dset: default
+   - solver: default
++
++datasource: {}
+ 
+ device: cuda
+ dtype: float32
+@@ -57,7 +57,7 @@
+ # dora parameters
+ dora:
+   # Output folder for all artifacts of an experiment.
+-  dir: /checkpoint/${oc.env:USER}/experiments/audiocraft/outputs
++  dir: ${oc.env:HW4_DORA_DIR,./outputs/dora}
+   # The following entries will be ignored by dora when computing the unique XP signature.
+   # Note that slurm.* and dora.* are automatically ignored.
+   exclude: [
+@@ -73,3 +73,7 @@
+   # the exact commit. Your repo must be absolutely pristine clean.
+   # Local `dora run` are not impacted for easier debugging.
+   git_save: true
++
++hydra:
++  searchpath:
++    - file://${oc.env:HW4_AUDIOCRAFT_CONFIG_DIR}
+
+--- a/audiocraft/data/music_dataset.py
++++ b/audiocraft/data/music_dataset.py
+@@ -48,6 +48,13 @@
+     description: tp.Optional[str] = None
+     name: tp.Optional[str] = None
+     instrument: tp.Optional[str] = None
++    general_mood: tp.Optional[str] = None
++    genre_tags: tp.Optional[list] = None
++    lead_instrument: tp.Optional[str] = None
++    accompaniment: tp.Optional[str] = None
++    tempo_and_rhythm: tp.Optional[str] = None
++    vocal_presence: tp.Optional[str] = None
++    production_quality: tp.Optional[str] = None
+     # original wav accompanying the metadata
+     self_wav: tp.Optional[WavCondition] = None
+     # dict mapping attributes names to tuple of wav, text and metadata
+@@ -80,9 +87,20 @@
+             preprocess_func = get_musical_key
+         elif attribute in ['moods', 'keywords']:
+             preprocess_func = get_keyword_list
++        elif attribute == 'genre_tags':
++            preprocess_func = get_keyword_list
+         elif attribute in ['genre', 'name', 'instrument']:
+             preprocess_func = get_keyword
+         elif attribute in ['title', 'artist', 'description']:
++            preprocess_func = get_string
++        elif attribute in [
++            'general_mood',
++            'lead_instrument',
++            'accompaniment',
++            'tempo_and_rhythm',
++            'vocal_presence',
++            'production_quality',
++        ]:
+             preprocess_func = get_string
+         else:
+             preprocess_func = None
+@@ -114,53 +132,48 @@
+ 
+ def augment_music_info_description(music_info: MusicInfo, merge_text_p: float = 0.,
+                                    drop_desc_p: float = 0., drop_other_p: float = 0.) -> MusicInfo:
+-    """Augment MusicInfo description with additional metadata fields and potential dropout.
+-    Additional textual attributes are added given probability 'merge_text_conditions_p' and
+-    the original textual description is dropped from the augmented description given probability drop_desc_p.
+-
+-    Args:
+-        music_info (MusicInfo): The music metadata to augment.
+-        merge_text_p (float): Probability of merging additional metadata to the description.
+-            If provided value is 0, then no merging is performed.
+-        drop_desc_p (float): Probability of dropping the original description on text merge.
+-            if provided value is 0, then no drop out is performed.
+-        drop_other_p (float): Probability of dropping the other fields used for text augmentation.
+-    Returns:
+-        MusicInfo: The MusicInfo with augmented textual description.
+-    """
+-    def is_valid_field(field_name: str, field_value: tp.Any) -> bool:
+-        valid_field_name = field_name in ['key', 'bpm', 'genre', 'moods', 'instrument', 'keywords']
+-        valid_field_value = field_value is not None and isinstance(field_value, (int, float, str, list))
+-        keep_field = random.uniform(0, 1) < drop_other_p
+-        return valid_field_name and valid_field_value and keep_field
+-
+-    def process_value(v: tp.Any) -> str:
+-        if isinstance(v, (int, float, str)):
+-            return str(v)
+-        if isinstance(v, list):
+-            return ", ".join(v)
+-        else:
+-            raise ValueError(f"Unknown type for text value! ({type(v), v})")
+-
+-    description = music_info.description
+-
+-    metadata_text = ""
+-    if random.uniform(0, 1) < merge_text_p:
+-        meta_pairs = [f'{_field.name}: {process_value(getattr(music_info, _field.name))}'
+-                      for _field in fields(music_info) if is_valid_field(_field.name, getattr(music_info, _field.name))]
+-        random.shuffle(meta_pairs)
+-        metadata_text = ". ".join(meta_pairs)
+-        description = description if not random.uniform(0, 1) < drop_desc_p else None
+-        logger.debug(f"Applying text augmentation on MMI info. description: {description}, metadata: {metadata_text}")
+-
+-    if description is None:
+-        description = metadata_text if len(metadata_text) > 1 else None
+-    else:
+-        description = ". ".join([description.rstrip('.'), metadata_text])
+-    description = description.strip() if description else None
++    """Собирает structured prompt."""
++    if random.uniform(0, 1) >= merge_text_p:
++        return music_info
++
++    ordered_fields = [
++        "description",
++        "general_mood",
++        "genre_tags",
++        "lead_instrument",
++        "accompaniment",
++        "tempo_and_rhythm",
++        "vocal_presence",
++        "production_quality",
++    ]
++
++    def process_value(value: tp.Any) -> tp.Optional[str]:
++        if value is None:
++            return None
++        if isinstance(value, list):
++            items = [str(x).strip() for x in value if str(x).strip()]
++            return ", ".join(items) if items else None
++        text = str(value).strip()
++        return text or None
++
++    parts = []
++
++    description_value = process_value(getattr(music_info, "description", None))
++    if description_value is not None and random.uniform(0, 1) >= drop_desc_p:
++        parts.append(f"description: {description_value}")
++
++    for field_name in ordered_fields[1:]:
++        value = process_value(getattr(music_info, field_name, None))
++        if value is None:
++            continue
++        if random.uniform(0, 1) < drop_other_p:
++            continue
++        parts.append(f"{field_name}: {value}")
++
++    new_description = " | ".join(parts) if parts else None
+ 
+     music_info = replace(music_info)
+-    music_info.description = description
++    music_info.description = new_description
+     return music_info
+ 
+ 
+
+--- a/audiocraft/models/musicgen.py
++++ b/audiocraft/models/musicgen.py
+@@ -51,7 +51,9 @@
+     def __init__(self, name: str, compression_model: CompressionModel, lm: LMModel,
+                  max_duration: tp.Optional[float] = None):
+         super().__init__(name, compression_model, lm, max_duration)
+-        self.set_generation_params(duration=15)  # default duration
++        default_duration = min(15, self.max_duration)
++        default_stride = max(1, min(5, self.max_duration - 1))
++        self.set_generation_params(duration=default_duration, extend_stride=default_stride)  # default duration
+ 
+     @staticmethod
+     def get_pretrained(name: str = 'facebook/musicgen-melody', device=None):

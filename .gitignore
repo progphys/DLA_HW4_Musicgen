@@ -1,0 +1,5 @@
+.env
+.venv
+best_model.th
+data/
+__pycache__/

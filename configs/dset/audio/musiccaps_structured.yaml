@@ -1,0 +1,10 @@
+# @package __global__
+
+datasource:
+  max_sample_rate: 32000
+  max_channels: 1
+
+  train: ${oc.env:HW4_AUDIOCRAFT_DATASET_ROOT}/data.train.jsonl.gz
+  valid: ${oc.env:HW4_AUDIOCRAFT_DATASET_ROOT}/data.valid.jsonl.gz
+  evaluate: ${oc.env:HW4_AUDIOCRAFT_DATASET_ROOT}/data.valid.jsonl.gz
+  generate: ${oc.env:HW4_AUDIOCRAFT_DATASET_ROOT}/data.valid.jsonl.gz
